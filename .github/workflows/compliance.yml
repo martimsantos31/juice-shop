@@ -46,8 +46,10 @@ jobs:
         run: |
           set +e
           conftest test --parser hcl2 --combine --policy .policy-registry/policies --all-namespaces "$TF_DIR/"
-          echo "status=$?" >> "$GITHUB_OUTPUT"
+          status=$?
           conftest test --parser hcl2 --combine --policy .policy-registry/policies --all-namespaces -o json "$TF_DIR/" > conftest-results.json
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          exit 0
 
       # 3. Evidence: the asset inventory and the result, as OSCAL assessment results.
       - name: Export OSCAL evidence
