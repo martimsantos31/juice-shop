@@ -13,7 +13,10 @@ permissions:
 
 env:
   REGISTRY_REPO: martimsantos31/policy-registry
-  REGISTRY_VERSION: v1.0.0
+  REGISTRY_VERSION: v1.1.0
+  # Controls that apply to this system (in the full system: taken from its OSCAL profile).
+  CONTROLS: iso27001-a.8.24
+  POLICY_NAMESPACE: iso27001.a8_24
   TF_DIR: terraform
   CONFTEST_VERSION: 0.71.1
   OPA_VERSION: 1.22.4
@@ -45,19 +48,16 @@ jobs:
         id: evaluate
         run: |
           set +e
-          conftest test --parser hcl2 --combine --policy .policy-registry/policies --all-namespaces "$TF_DIR/"
+          conftest test --parser hcl2 --combine --policy .policy-registry/policies --namespace "$POLICY_NAMESPACE" "$TF_DIR/"
           status=$?
-          conftest test --parser hcl2 --combine --policy .policy-registry/policies --all-namespaces -o json "$TF_DIR/" > conftest-results.json
+          conftest test --parser hcl2 --combine --policy .policy-registry/policies --namespace "$POLICY_NAMESPACE" -o json "$TF_DIR/" > conftest-results.json
           echo "status=$status" >> "$GITHUB_OUTPUT"
           exit 0
 
-      # 3. Evidence: the asset inventory and the result, as OSCAL assessment results.
+      # 3. Evidence: the result per control item, as OSCAL assessment results.
       - name: Export OSCAL evidence
         if: always()
-        run: |
-          conftest parse --parser hcl2 --combine "$TF_DIR"/*.tf \
-            | opa eval -f raw -d .policy-registry/policies -I 'data.iso27001.a5_9.assets' > inventory.json
-          python3 .policy-registry/scripts/to_oscal.py conftest-results.json inventory.json > assessment-results.json
+        run: python3 .policy-registry/scripts/to_oscal.py conftest-results.json > assessment-results.json
 
       - name: Upload evidence
         if: always()
@@ -67,7 +67,6 @@ jobs:
           path: |
             assessment-results.json
             conftest-results.json
-            inventory.json
 
       # 4. Block the change if a control is not satisfied.
       - name: Block non-compliant changes
