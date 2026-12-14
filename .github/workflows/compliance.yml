@@ -1,0 +1,75 @@
+name: Continuous compliance
+
+# CI/CD pipeline of the system under assessment (OWASP Juice Shop).
+# The policies are not kept here: a pinned release of the Policy Registry is downloaded and
+# the Terraform code of every commit is evaluated against it with OPA.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY_REPO: martimsantos31/policy-registry
+  REGISTRY_VERSION: v1.0.0
+  TF_DIR: terraform
+  CONFTEST_VERSION: 0.71.1
+  OPA_VERSION: 1.22.4
+
+jobs:
+  compliance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 1. Executable policies from the Policy Registry (fixed version).
+      - name: Get policies from the Policy Registry
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.REGISTRY_REPO }}
+          ref: ${{ env.REGISTRY_VERSION }}
+          path: .policy-registry
+          token: ${{ secrets.POLICY_REGISTRY_TOKEN || github.token }}
+
+      - name: Install conftest and OPA
+        run: |
+          curl -sSL "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}/conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz" | tar -xz conftest
+          curl -sSL -o opa "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/opa_linux_amd64_static"
+          chmod +x opa
+          sudo mv conftest opa /usr/local/bin/
+
+      # 2. Evaluate the Terraform code of this commit.
+      - name: Evaluate Terraform against the registry policies
+        id: evaluate
+        run: |
+          set +e
+          conftest test --parser hcl2 --combine --policy .policy-registry/policies --all-namespaces "$TF_DIR/"
+          echo "status=$?" >> "$GITHUB_OUTPUT"
+          conftest test --parser hcl2 --combine --policy .policy-registry/policies --all-namespaces -o json "$TF_DIR/" > conftest-results.json
+
+      # 3. Evidence: the asset inventory and the result, as OSCAL assessment results.
+      - name: Export OSCAL evidence
+        if: always()
+        run: |
+          conftest parse --parser hcl2 --combine "$TF_DIR"/*.tf \
+            | opa eval -f raw -d .policy-registry/policies -I 'data.iso27001.a5_9.assets' > inventory.json
+          python3 .policy-registry/scripts/to_oscal.py conftest-results.json inventory.json > assessment-results.json
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oscal-evidence-${{ github.sha }}
+          path: |
+            assessment-results.json
+            conftest-results.json
+            inventory.json
+
+      # 4. Block the change if a control is not satisfied.
+      - name: Block non-compliant changes
+        if: steps.evaluate.outputs.status != '0'
+        run: |
+          echo "::error::Not compliant with the Policy Registry ${REGISTRY_VERSION} (see the step above)"
+          exit 1
