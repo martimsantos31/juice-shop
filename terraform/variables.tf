@@ -69,9 +69,3 @@ variable "efs_encrypted" {
   type        = bool
   default     = true
 }
-
-variable "tls_private_key" {
-  description = "Private key of the TLS certificate, provided at deploy time (never stored in the code)"
-  type        = string
-  sensitive   = true
-}
